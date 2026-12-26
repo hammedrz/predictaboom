@@ -3,8 +3,8 @@ import argparse
 import importlib.util
 import json
 import re
+import sys
 import time
-from pathlib import Path
 
 import numpy as np
 import pygame
@@ -14,10 +14,11 @@ from . import world as w
 from .bots import BOTS
 from .ghost import Ghost, load_weights
 from .hand import HandInput
+from .paths import HOME, INSTALLED
 from .trainer import Trainer
 from .view import View
 
-DATA = Path(__file__).resolve().parent.parent / "data"
+DATA = HOME / "data"
 SEND_EVERY = 15  # frames, so the trainer hears from the game twice a second
 HAND_BACK = 0.6  # seconds your hand must be visible before a paused round goes on
 VERDICT_MINES = 40  # fewer than this and a gap between hit rates is mostly luck
@@ -237,17 +238,36 @@ class Game:
                 self.hand.close()
 
 
+def check(seconds=60):
+    """Prove that a build works: a bot plays until the training process sends back a trained network."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    game, end, clock = Game(bot="habit"), time.time() + seconds, pygame.time.Clock()
+    while not game.steps and time.time() < end:
+        if game.mode != "play":
+            game.start_round()
+        pygame.event.pump()
+        game.update(clock.tick(60) / 1000, (0, 0))
+        game.view.draw()
+    pygame.quit()
+    game.trainer.close()
+    return 0 if game.steps else 1
+
+
 def main():
     p = argparse.ArgumentParser(description="A dodge game against a network that learns your habits.")
     p.add_argument("--player", default="me", help="whose ghost to face and train (default: me)")
     p.add_argument("--bot", choices=BOTS, help="watch a bot play instead; nothing is saved")
     p.add_argument("--webcam", action="store_true", help="steer with your index finger (has its own ghost)")
     p.add_argument("--camera", type=int, metavar="N", help="use camera number N instead of the first one")
+    p.add_argument("--check", action="store_true", help=argparse.SUPPRESS)
     a = p.parse_args()
+    if a.check:
+        sys.exit(check())
     if a.bot and a.webcam:
         p.error("choose --bot or --webcam, not both")
     if a.webcam and importlib.util.find_spec("mediapipe") is None:
-        p.error("the hand tracker is not installed. Run: uv sync --extra webcam")
+        p.error("the installed game has no hand tracker. Run it from source to use --webcam" if INSTALLED else
+                "the hand tracker is not installed. Run: uv sync --extra webcam")
     if not re.fullmatch(r"[\w-]+", a.player):
         p.error("--player may only use letters, digits, - and _")
     Game(a.player, a.bot, a.webcam, a.camera).loop()

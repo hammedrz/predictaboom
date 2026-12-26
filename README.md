@@ -13,7 +13,20 @@ will find out.
 
 <sub>The clip shows a simulated player with strong habits, against a ghost that had already watched it for 3 minutes.</sub>
 
-## Play
+## Install
+
+Download it from the [latest release](https://github.com/hammedrz/predictaboom/releases/latest):
+
+| System | File |
+|---|---|
+| Windows | `Predictaboom-…-windows-setup.exe` installs it for you, without admin rights |
+| Windows, nothing to install | `Predictaboom-…-windows-portable.zip`: unzip it anywhere and start `predictaboom.exe` |
+| Ubuntu 22.04, Debian 12 or newer (64-bit Intel/AMD) | `predictaboom_…_amd64.deb`: `sudo apt install ./predictaboom_*_amd64.deb` |
+
+The Windows files are not signed, so Windows may warn you the first time: choose *More info*, then
+*Run anyway*. The downloads are steered with the mouse. Finger steering needs the source version below.
+
+### Or run it from source
 
 You need [uv](https://docs.astral.sh/uv/), which fetches Python and everything else on the first run.
 
@@ -25,6 +38,8 @@ uv run predictaboom
 
 On Windows you can also double-click `play.bat`.
 
+## Controls
+
 | Key | |
 |---|---|
 | Mouse | move |
@@ -33,6 +48,8 @@ On Windows you can also double-click `play.bat`.
 | G | show what the ghost predicts (that round is not scored) |
 | F | full screen |
 | Esc | end the round, or quit |
+
+From source (the installed game takes the same options, as `predictaboom --player sara`):
 
 ```
 uv run predictaboom --player sara   # a separate ghost for someone else
@@ -115,11 +132,15 @@ every moment you play becomes training data for free.
 | `outrun/view.py` | Everything you see. White is you, red is the ghost, gold is coins. |
 | `outrun/bots.py`, `outrun/simulate.py` | Simulated players and the learning test. |
 
-Run the tests with `uv run pytest`.
+Run the tests with `uv run pytest`. `packaging/build.py` makes the downloads, and
+[a workflow](.github/workflows/packages.yml) builds them, installs them on clean machines and checks
+that the game starts and learns before a release goes out.
 
 ## Your data
 
-Your recordings stay on your computer, in `data/<player>/`. They contain positions in the game.
+Your recordings stay on your computer and contain only positions in the game. They are in
+`data/<player>/`, inside the project folder, `%LOCALAPPDATA%\Predictaboom` (installed or portable on
+Windows) or `~/.local/share/predictaboom` (the `.deb`).
 Camera pictures are used on the spot to find your hand and are never saved. Delete the folder to
 make that ghost forget you.
 

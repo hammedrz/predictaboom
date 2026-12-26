@@ -12,14 +12,14 @@ import sys
 import threading
 import time
 import urllib.request
-from pathlib import Path
 
 import numpy as np
 
 from . import world as w
+from .paths import HOME
 from .speed import full_speed
 
-MODEL = Path(__file__).resolve().parent.parent / "models" / "hand_landmarker.task"
+MODEL = HOME / "models" / "hand_landmarker.task"
 MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/"
              "float16/1/hand_landmarker.task")
 INDEX_TIP = 8  # MediaPipe's number for the tip of the index finger
@@ -158,7 +158,7 @@ def open_camera(index):
 
 def ensure_model():
     if not MODEL.exists():
-        MODEL.parent.mkdir(exist_ok=True)
+        MODEL.parent.mkdir(parents=True, exist_ok=True)
         part = MODEL.with_suffix(".download")
         urllib.request.urlretrieve(MODEL_URL, part)
         part.replace(MODEL)

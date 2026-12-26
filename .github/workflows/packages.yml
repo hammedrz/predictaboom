@@ -1,0 +1,74 @@
+# Builds the .deb and the Windows packages, installs them on clean machines and checks that the
+# game starts and learns. Pushing a tag like v0.1.0 also publishes them as a release.
+name: packages
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  UV_PYTHON: "3.12"
+  SDL_AUDIODRIVER: dummy
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04  # an old system, so the package also runs on newer ones
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl binutils xz-utils
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run --locked pytest -q
+      - run: uv run --locked --group build python packaging/build.py
+      - uses: actions/upload-artifact@v7.0.2
+        with: {name: deb, path: dist/*.deb, if-no-files-found: error, compression-level: 0}
+
+  try-deb:
+    needs: deb
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        system: ["ubuntu:22.04", "ubuntu:26.04", "debian:13"]
+    container: ${{ matrix.system }}
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with: {name: deb}
+      - run: apt-get update && apt-get install -y ./*.deb xvfb xauth
+      - run: xvfb-run -a predictaboom --check
+        timeout-minutes: 3
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run --locked pytest -q
+      - run: choco install innosetup --yes --no-progress
+      - run: uv run --locked --group build python packaging/build.py
+      - name: Install it and try it
+        timeout-minutes: 5
+        env: {SDL_VIDEODRIVER: dummy}
+        run: |
+          $setup = (Get-Item dist\*-setup.exe).FullName
+          $p = Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /DIR=$env:RUNNER_TEMP\game" -Wait -PassThru
+          if ($p.ExitCode) { throw "the installer failed: $($p.ExitCode)" }
+          $p = Start-Process "$env:RUNNER_TEMP\game\predictaboom.exe" "--check" -Wait -PassThru
+          if ($p.ExitCode) { throw "the game failed: $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v7.0.2
+        with: {name: windows, path: "dist/*", if-no-files-found: error, compression-level: 0}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [try-deb, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with: {path: dist, merge-multiple: true}
+      - run: cd dist && sha256sum * > SHA256SUMS && ls -lh
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "Predictaboom ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
