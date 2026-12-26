@@ -8,7 +8,6 @@ import time
 
 import numpy as np
 import pygame
-import torch
 
 from . import world as w
 from .bots import BOTS
@@ -58,7 +57,6 @@ class Sounds:
 
 class Game:
     def __init__(self, player="me", bot=None, webcam=False, camera=None):
-        torch.set_num_threads(1)
         self.player, self.bot_name = player, bot
         # Bot rounds are never saved. A hand moves differently from a mouse, so it gets its own ghost.
         self.folder = None if bot else DATA / (player + "-webcam" if webcam else player)

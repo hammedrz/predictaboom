@@ -19,8 +19,8 @@ jobs:
       - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl binutils xz-utils
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
-      - run: uv run --locked pytest -q
-      - run: uv run --locked --group build python packaging/build.py
+      - run: uv run --locked --group reference pytest -q
+      - run: uv run --locked --exact --group build python packaging/build.py
       - uses: actions/upload-artifact@v7.0.2
         with: {name: deb, path: dist/*.deb, if-no-files-found: error, compression-level: 0}
 
@@ -43,9 +43,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
-      - run: uv run --locked pytest -q
+      - run: uv run --locked --group reference pytest -q
       - run: choco install innosetup --yes --no-progress
-      - run: uv run --locked --group build python packaging/build.py
+      - run: uv run --locked --exact --group build python packaging/build.py
       - name: Install it and try it
         timeout-minutes: 5
         env: {SDL_VIDEODRIVER: dummy}

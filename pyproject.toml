@@ -1,9 +1,11 @@
 [project]
 name = "predictaboom"
-version = "0.1.0"
+version = "0.2.0"
 description = "A dodge game against a network that learns your habits while you play"
+license = "MIT"
+license-files = ["LICENSE", "outrun/fonts/OFL.txt"]
 requires-python = ">=3.12,<3.14"
-dependencies = ["numpy>=2", "torch>=2.6", "pygame-ce>=2.5"]
+dependencies = ["numpy>=2", "pygame-ce>=2.5"]
 
 [project.optional-dependencies]
 webcam = ["mediapipe>=1.5"]
@@ -22,8 +24,9 @@ packages = ["outrun"]
 [dependency-groups]
 dev = ["pytest>=8"]
 build = ["pyinstaller>=6.10"]
+reference = ["torch>=2.6"]  # only to check our own network against
 
-# CPU build of torch: the network is tiny, and this avoids a multi-GB CUDA download.
+# CPU build of torch: this avoids a multi-GB CUDA download.
 # Only Linux needs the special index; on Windows and Mac the normal torch is already the CPU one.
 [tool.uv.sources]
 torch = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }

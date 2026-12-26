@@ -1,10 +1,12 @@
-"""The ghost: a small recurrent network that predicts where you are about to be."""
+"""The ghost: a small recurrent network that predicts where you are about to be.
+
+Written in plain NumPy, because PyTorch would make the download several times larger. The gradients
+are worked out by hand; tests/test_torch.py checks them, and the training, against PyTorch.
+"""
 import math
 from pathlib import Path
 
 import numpy as np
-import torch
-from torch import nn
 
 from . import world as w
 
@@ -35,32 +37,98 @@ def features(rows):
     ], 1).astype(np.float32)
 
 
-class Ghost(nn.Module):
-    def __init__(self, hidden=128):
-        super().__init__()
-        self.gru = nn.GRU(N_FEAT, hidden, batch_first=True)
-        self.head = nn.Sequential(nn.Linear(hidden, hidden), nn.ReLU(),
-                                  nn.Linear(hidden, len(HORIZONS) * MIXTURES * 5))
+def sigmoid(x):
+    return 0.5 + 0.5 * np.tanh(0.5 * x)  # unlike 1 / (1 + exp(-x)), this cannot overflow
+
+
+def log_softmax(x):
+    x = x - x.max(-1, keepdims=True)
+    return x - np.log(np.exp(x).sum(-1, keepdims=True))
+
+
+class Ghost:
+    """A GRU that reads the last second, then two layers that turn its final state into guesses."""
+
+    def __init__(self, hidden=128, rng=None):
+        self.rng = rng or np.random.default_rng()
+        out = len(HORIZONS) * MIXTURES * 5
+        # name: (shape, inputs per unit). Names, shapes and starting values are those of PyTorch.
+        layout = {"gru.weight_ih_l0": ((3 * hidden, N_FEAT), hidden), "gru.weight_hh_l0": ((3 * hidden, hidden), hidden),
+                  "gru.bias_ih_l0": ((3 * hidden,), hidden), "gru.bias_hh_l0": ((3 * hidden,), hidden),
+                  "head.0.weight": ((hidden, hidden), hidden), "head.0.bias": ((hidden,), hidden),
+                  "head.2.weight": ((out, hidden), hidden), "head.2.bias": ((out,), hidden)}
+        self.hidden = hidden
+        self.flat = np.zeros(sum(math.prod(shape) for shape, _ in layout.values()), np.float32)
+        self.grad = np.zeros_like(self.flat)
+        self.p, self.g, at = {}, {}, 0  # the same numbers by name: windows into flat and grad
+        for name, (shape, fan) in layout.items():
+            end = at + math.prod(shape)
+            self.p[name], self.g[name] = self.flat[at:end].reshape(shape), self.grad[at:end].reshape(shape)
+            self.p[name][...] = self.rng.uniform(-1, 1, shape) / math.sqrt(fan)
+            at = end
 
     def forward(self, x):
-        h, _ = self.gru(x)
-        o = self.head(h[:, -1]).view(-1, len(HORIZONS), MIXTURES, 5)
-        return o[..., 0], o[..., 1:3], o[..., 3:5].clamp(-4, 1.5)  # weights, means, log sigmas
+        """Inputs (batch, time, features) -> log weights, means and log sigmas of the guesses."""
+        p, n = self.p, self.hidden
+        from_x = x @ p["gru.weight_ih_l0"].T + p["gru.bias_ih_l0"]
+        h = np.zeros((len(x), n), np.float32)
+        self.steps = []  # what backward() needs
+        for t in range(x.shape[1]):
+            from_h = h @ p["gru.weight_hh_l0"].T + p["gru.bias_hh_l0"]
+            gates = sigmoid(from_x[:, t, :2 * n] + from_h[:, :2 * n])
+            reset, keep, memory = gates[:, :n], gates[:, n:], from_h[:, 2 * n:]
+            new = np.tanh(from_x[:, t, 2 * n:] + reset * memory)
+            self.steps.append((h, reset, keep, memory, new))
+            h = (1 - keep) * new + keep * h
+        middle = np.maximum(h @ p["head.0.weight"].T + p["head.0.bias"], 0)
+        o = (middle @ p["head.2.weight"].T + p["head.2.bias"]).reshape(-1, len(HORIZONS), MIXTURES, 5)
+        self.x, self.h, self.middle, self.raw_ls = x, h, middle, o[..., 3:5]
+        return log_softmax(o[..., 0]), o[..., 1:3], np.clip(o[..., 3:5], -4, 1.5)
 
     def loss(self, x, y):
-        logit, mu, ls = self(x)
-        z = (y[:, :, None] - mu) * torch.exp(-ls)
-        comp = -0.5 * (z ** 2).sum(-1) - ls.sum(-1) - math.log(2 * math.pi)
-        return -torch.logsumexp(torch.log_softmax(logit, -1) + comp, -1).mean()
+        """How badly the guesses explain what happened. Leaves the gradient in self.grad."""
+        logw, mu, ls = self.forward(x)
+        inv = np.exp(-ls)
+        z = (y[:, :, None] - mu) * inv
+        joint = logw - 0.5 * (z ** 2).sum(-1) - ls.sum(-1) - math.log(2 * math.pi)
+        top = joint.max(-1, keepdims=True)
+        total = top + np.log(np.exp(joint - top).sum(-1, keepdims=True))
+        blame = np.exp(joint - total)[..., None]  # how much each guess explains the truth
+        o = np.concatenate([np.exp(logw)[..., None] - blame, -blame * z * inv,
+                            blame * (1 - z ** 2) * ((self.raw_ls >= -4) & (self.raw_ls <= 1.5))], -1)
+        self.backward(o.reshape(len(x), -1) / total.size)
+        return -float(total.mean())
 
-    @torch.no_grad()
+    def backward(self, d):
+        p, g, n = self.p, self.g, self.hidden
+        g["head.2.weight"][...], g["head.2.bias"][...] = d.T @ self.middle, d.sum(0)
+        d = (d @ p["head.2.weight"]) * (self.middle > 0)
+        g["head.0.weight"][...], g["head.0.bias"][...] = d.T @ self.h, d.sum(0)
+        dh = d @ p["head.0.weight"]
+        to_x = np.empty((len(self.steps), len(d), 3 * n), np.float32)
+        to_h = np.empty_like(to_x)
+        for t in range(len(self.steps) - 1, -1, -1):  # back through time
+            h, reset, keep, memory, new = self.steps[t]
+            dnew = dh * (1 - keep) * (1 - new ** 2)
+            to_x[t, :, :n] = dnew * memory * reset * (1 - reset)
+            to_x[t, :, n:2 * n] = dh * (h - new) * keep * (1 - keep)
+            to_x[t, :, 2 * n:] = dnew
+            to_h[t] = to_x[t]
+            to_h[t, :, 2 * n:] *= reset
+            dh = dh * keep + to_h[t] @ p["gru.weight_hh_l0"]
+        to_x, to_h = to_x.reshape(-1, 3 * n), to_h.reshape(-1, 3 * n)
+        g["gru.weight_ih_l0"][...] = to_x.T @ self.x.swapaxes(0, 1).reshape(-1, N_FEAT)
+        g["gru.weight_hh_l0"][...] = to_h.T @ np.concatenate([s[0] for s in self.steps])
+        g["gru.bias_ih_l0"][...], g["gru.bias_hh_l0"][...] = to_x.sum(0), to_h.sum(0)
+
     def cloud(self, frames, n=200):
         """Sampled future positions in px, shape (horizons, n, 2)."""
         rows = np.asarray(frames[-HISTORY:], np.float32)
-        logit, mu, ls = self(torch.from_numpy(features(rows)[LOOKBACK - 1])[None])
-        k = torch.multinomial(torch.softmax(logit[0], -1), n, replacement=True)[..., None].expand(-1, -1, 2)
-        s = mu[0].gather(1, k) + torch.randn(len(HORIZONS), n, 2) * torch.exp(ls[0].gather(1, k))
-        p = s.numpy() * SCALE + rows[-1, [w.X, w.Y]]
+        logw, mu, ls = (a[0] for a in self.forward(features(rows)[LOOKBACK - 1][None]))
+        chance = np.exp(logw).cumsum(-1)
+        k = (self.rng.random((len(HORIZONS), n, 1)) * chance[:, None, -1:] > chance[:, None]).sum(-1)[..., None]
+        s = np.take_along_axis(mu, k, 1) + self.rng.normal(size=(len(HORIZONS), n, 2)) * np.exp(np.take_along_axis(ls, k, 1))
+        p = s * SCALE + rows[-1, [w.X, w.Y]]
         return np.clip(p, 0, [w.W, w.H])
 
     def aim(self, frames):
@@ -72,15 +140,28 @@ class Ghost(nn.Module):
         return tuple(float(v) for v in p[inside[i]].mean(0))
 
 
+class AdamW:
+    def __init__(self, net, lr, weight_decay=1e-3, clip=1.0):
+        self.net, self.lr, self.weight_decay, self.clip = net, lr, weight_decay, clip
+        self.m, self.v, self.t = np.zeros_like(net.flat), np.zeros_like(net.flat), 0
+
+    def step(self):
+        g = self.net.grad * min(1.0, self.clip / (float(np.linalg.norm(self.net.grad)) + 1e-6))
+        self.t += 1
+        self.m += 0.1 * (g - self.m)
+        self.v += 0.001 * (g * g - self.v)
+        size = np.sqrt(self.v / (1 - 0.999 ** self.t)) + 1e-8
+        self.net.flat *= 1 - self.lr * self.weight_decay
+        self.net.flat -= self.lr / (1 - 0.9 ** self.t) * self.m / size
+
+
 class Learner:
     """Replay buffer plus optimiser. Labels are free: 0.7 s later, the truth arrives."""
 
     def __init__(self, seed=None, steps_per_frame=0.25, batch=64, lr=2e-3):
-        if seed is not None:
-            torch.manual_seed(seed)
         self.rng = np.random.default_rng(seed)
-        self.net = Ghost()
-        self.opt = torch.optim.AdamW(self.net.parameters(), lr=lr, weight_decay=1e-3)
+        self.net = Ghost(rng=np.random.default_rng(seed))
+        self.opt = AdamW(self.net, lr)
         self.steps_per_frame, self.batch = steps_per_frame, batch
         self.feat = np.zeros((4096, N_FEAT), np.float32)
         self.pos = np.zeros((4096, 2), np.float32)
@@ -115,13 +196,10 @@ class Learner:
         i = self.rng.choice(v, self.batch)
         x = self.feat[i[:, None] + LOOKBACK]
         y = (self.pos[i[:, None] + np.array(HORIZONS)] - self.pos[i][:, None]) / SCALE
-        loss = self.net.loss(torch.from_numpy(x), torch.from_numpy(y))
-        self.opt.zero_grad()
-        loss.backward()
-        nn.utils.clip_grad_norm_(self.net.parameters(), 1.0)
+        loss = self.net.loss(x, y)
         self.opt.step()
         self.steps += 1
-        return loss.item()
+        return loss
 
     def train(self, max_steps=10**9):
         done = 0
@@ -132,11 +210,12 @@ class Learner:
         return done
 
     def weights(self):
-        return {k: v.numpy().copy() for k, v in self.net.state_dict().items()}
+        return {k: v.copy() for k, v in self.net.p.items()}
 
 
 def load_weights(net, weights):
-    net.load_state_dict({k: torch.from_numpy(np.array(v)) for k, v in weights.items()})
+    for name, window in net.p.items():
+        window[...] = weights[name]
 
 
 def load_player(learner, folder: Path):

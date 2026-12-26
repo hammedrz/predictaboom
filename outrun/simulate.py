@@ -7,7 +7,6 @@ import argparse
 import time
 
 import numpy as np
-import torch
 
 from . import world as w
 from .bots import BOTS
@@ -15,7 +14,6 @@ from .ghost import Learner
 
 
 def run(bot_name, minutes=6, seed=0, **learner_args):
-    torch.set_num_threads(1)
     learner = Learner(seed=seed, **learner_args)
     total, blasts, rounds = 0.0, [], []
     while total < minutes * 60:

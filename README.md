@@ -92,10 +92,10 @@ Tested with simulated players, 6 minutes each, starting from an untrained ghost:
 
 | Simulated player | Ghost hit rate, minutes 0-2 | Ghost, minutes 4-6 | Best simple rule, minutes 4-6 |
 |---|---|---|---|
-| Has habits, usually dodges left | 31% | **50%** (46-55%) | 12% |
-| Same, but dodges left or right at random | 18% | **28%** (23-31%) | 11% |
-| Runs for coins, never dodges | 26% | **40%** (35-44%) | 18% |
-| Runs for coins, varies its dodges | 18% | 15% (11-20%) | **25%** |
+| Has habits, usually dodges left | 30% | **49%** (46-52%) | 11% |
+| Same, but dodges left or right at random | 18% | **27%** (23-32%) | 10% |
+| Runs for coins, never dodges | 17% | **34%** (25-40%) | 15% |
+| Runs for coins, varies its dodges | 14% | 16% (13-19%) | **22%** |
 
 Averages over 4 runs (seeds 0 to 3), about 270 mines per number; brackets show the lowest and
 highest run.
@@ -120,7 +120,9 @@ every moment you play becomes training data for free.
 - **Mines are hidden until they go off.** If you could see them, you would dodge the mine instead of your own habits.
 - **It knows when a mine is ticking**, so it also learns how you dodge.
 - **It trains in a separate process**, half on your last two minutes and half on everything, and sends the game a fresh network about once a second.
-- **No GPU needed.** The network is too small to benefit from one.
+- **No GPU, and no PyTorch.** The network, its gradients and its optimiser are about 120 lines of NumPy in
+  `outrun/ghost.py`, which keeps the download about six times smaller. Tests check that it gives the
+  same predictions and gradients as PyTorch, and trains the same way.
 
 | File | Job |
 |---|---|
@@ -132,7 +134,8 @@ every moment you play becomes training data for free.
 | `outrun/view.py` | Everything you see. White is you, red is the ghost, gold is coins. |
 | `outrun/bots.py`, `outrun/simulate.py` | Simulated players and the learning test. |
 
-Run the tests with `uv run pytest`. `packaging/build.py` makes the downloads, and
+Run the tests with `uv run pytest`, or `uv run --group reference pytest` to include the comparison with
+PyTorch, which downloads it first. `packaging/build.py` makes the downloads, and
 [a workflow](.github/workflows/packages.yml) builds them, installs them on clean machines and checks
 that the game starts and learns before a release goes out.
 
@@ -144,7 +147,9 @@ Windows) or `~/.local/share/predictaboom` (the `.deb`).
 Camera pictures are used on the spot to find your hand and are never saved. Delete the folder to
 make that ghost forget you.
 
-## Credits
+## Licence and credits
+
+The game is under the [MIT licence](LICENSE).
 
 The typeface is [Red Hat Font](https://github.com/RedHatOfficial/RedHatFont), under the
 [SIL Open Font License](outrun/fonts/OFL.txt). Hand tracking is by

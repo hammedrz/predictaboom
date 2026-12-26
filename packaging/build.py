@@ -21,8 +21,8 @@ BUILD, DIST = ROOT / "build", ROOT / "dist"
 APP = BUILD / "app" / "predictaboom"
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 ABOUT = "Dodge game against a network that learns your habits"
-# The hand tracker and what it brings along would add hundreds of MB.
-LEAVE_OUT = ("mediapipe", "cv2", "matplotlib", "PIL", "tkinter", "pytest", "PyInstaller")
+# The hand tracker and what it brings along would add hundreds of MB. PyTorch is only for tests.
+LEAVE_OUT = ("mediapipe", "cv2", "matplotlib", "PIL", "tkinter", "pytest", "PyInstaller", "setuptools", "torch")
 
 
 def icon(size):
@@ -64,14 +64,6 @@ def licenses(folder):
             shutil.copy(source, folder / "Python.txt")
 
 
-def slim():
-    """PyTorch brings its own test programs and build tools: about 170 MB the game never opens."""
-    torch = APP / "_internal" / "torch"
-    shutil.rmtree(torch / "test", ignore_errors=True)
-    for f in [*torch.glob("bin/test_*"), *torch.glob("bin/protoc*"), *torch.glob("lib/*.lib")]:
-        f.unlink()
-
-
 def freeze():
     args = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--name", "predictaboom", "--windowed",
             "--distpath", APP.parent, "--workpath", BUILD / "work", "--specpath", BUILD, "--paths", ROOT,
@@ -79,8 +71,8 @@ def freeze():
     for name in LEAVE_OUT:
         args += ["--exclude-module", name]
     subprocess.run([*map(str, args), str(ROOT / "packaging" / "launch.py")], check=True, cwd=ROOT)
-    slim()
     licenses(APP / "licenses")
+    shutil.copy(ROOT / "LICENSE", APP / "LICENSE.txt")
 
 
 def deb():
@@ -99,7 +91,7 @@ def deb():
         f"[Desktop Entry]\nType=Application\nName=Predictaboom\nComment={ABOUT}\n"
         "Exec=predictaboom\nIcon=predictaboom\nCategories=Game;ArcadeGame;\n")
     (tree / "usr/share/doc/predictaboom/copyright").write_text(
-        "Source: https://github.com/hammedrz/predictaboom\n"
+        f"Source: https://github.com/hammedrz/predictaboom\n\n{(ROOT / 'LICENSE').read_text()}\n"
         "The licences of the bundled libraries are in /opt/predictaboom/licenses.\n")
     size = sum(f.stat().st_size for f in tree.rglob("*") if f.is_file() and not f.is_symlink()) // 1024
     glibc = os.confstr("CS_GNU_LIBC_VERSION").split()[1]  # it runs on this version or newer

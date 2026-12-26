@@ -22,10 +22,7 @@ def _run(inbox, outbox, folder):
     full_speed()
     if hasattr(os, "nice"):  # not on Windows
         os.nice(5)
-    import torch
-
     from .ghost import Learner, load_player
-    torch.set_num_threads(1)
     learner = Learner()
     if folder:
         rounds = load_player(learner, folder)

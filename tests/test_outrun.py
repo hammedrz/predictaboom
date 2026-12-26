@@ -1,5 +1,4 @@
 import numpy as np
-import torch
 
 from outrun import world as w
 from outrun.bots import Habit
@@ -68,7 +67,6 @@ def test_overfits_a_simple_pattern():
     learner = Learner(seed=0)
     learner.new_round()
     learner.add(rows)
-    torch.manual_seed(0)
     for _ in range(150):
         learner.step()
     x, y = learner.net.aim(list(rows[60:100]))
